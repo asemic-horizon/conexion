@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Conexion concept explorer</title>
+<meta name="claude:search" content="Formal concept analysis workbench, a browser take on Concept Explorer (ConExp). Edit a cross table of objects and attributes, draw its concept lattice as a line diagram, list the Duquenne-Guigues implications and association rules, and run attribute exploration. Cobalt top bar, white grid beside a draggable lattice. Reads and writes .cex, .cxt, .csv, .oal and JSON.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..700&display=swap">
+<style>
+/* ConExp's own code carries the page: blue upper half = attribute, black lower half = object, red = conflict or no support, green = approximate */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#131417);--ink:light-dark(#14161a,#eceef1);--mute:light-dark(#5b616b,#a2a8b3);--line:light-dark(#d9dce1,#33363d);--zone:light-dark(#f1f3f6,#1d1f24);--blue:light-dark(#1d49d8,#7d9dff);--tint:light-dark(#dfe7ff,#26335f);--hit:light-dark(#b9caff,#38509c);--red:light-dark(#cc1f2d,#ff7079);--green:light-dark(#157a43,#5ecb8d);--bar:light-dark(#1d49d8,#1a2f80);--lab:light-dark(#e3e5e9,#3a3e46)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Archivo,"Helvetica Neue",Arial,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+button,select,input,textarea{font:inherit;color:inherit}
+button,select{background:var(--bg);border:1px solid var(--line);border-radius:5px;min-height:34px;padding:4px 11px;cursor:pointer}
+button:hover{border-color:var(--ink)}button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}button.go{background:var(--blue);border-color:var(--blue);color:light-dark(#fff,#0d1330);font-weight:600}button:disabled{opacity:.4;cursor:default}
+input:not([type=checkbox],[type=range]),textarea{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:6px 9px;min-height:34px;width:100%}input[type=range]{width:100%;accent-color:var(--blue)}input[type=checkbox]{accent-color:var(--blue);width:17px;height:17px;margin:0;flex:none}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+@media(pointer:coarse){button,select,input:not([type=checkbox],[type=range]){min-height:42px}input,textarea,select{font-size:16px!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#top{display:flex;align-items:center;gap:6px;background:var(--bar);color:#fff;padding:5px max(10px,env(safe-area-inset-right,0px)) 5px max(12px,env(safe-area-inset-left,0px));flex:none}
+#top svg{flex:none}#top b{font-size:18px;font-weight:650;letter-spacing:-.01em}#top input{background:none;border:1px solid transparent;color:#fff;flex:1;max-width:320px;text-overflow:ellipsis}#top input::placeholder{color:#ffffffb0}#top input:hover,#top input:focus{border-color:#ffffff80}
+#top button{background:none;border-color:transparent;color:#fff}#top button:hover{border-color:#ffffffa0}#top :focus-visible{outline-color:#fff}#top .sp{flex:1}
+#tabs{display:flex;gap:0;border-bottom:1px solid var(--line);overflow-x:auto;flex:none;scrollbar-width:none}#tabs button{flex:none;border:0;border-radius:0;background:none;min-height:42px;padding:0 13px;color:var(--mute);white-space:nowrap;border-bottom:3px solid transparent}#tabs button[aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--blue)}
+#main{flex:1;display:flex;min-height:0}#ctx{display:flex;flex-direction:column;flex:1;min-height:0}#right{display:flex;flex-direction:column;flex:1;min-height:0;position:relative}
+#split{display:none;width:7px;cursor:col-resize;background:var(--zone);border-inline:1px solid var(--line);touch-action:none}
+.tools{display:flex;gap:6px;padding:7px 10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);flex:none}.tools .sp{flex:1}.tools label{display:flex;gap:6px;align-items:center;color:var(--mute)}
+#status{flex:none;display:flex;gap:4px 16px;flex-wrap:wrap;padding:5px 12px;border-top:1px solid var(--line);color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}#status label{display:flex;gap:6px;align-items:center;margin-left:auto}
+</style>
+<header id="top"><svg width="22" height="24" viewBox="0 0 22 24" aria-hidden="true"><path d="M11 3 3 12l8 9 8-9zM11 3v18" stroke="#fff" fill="none" stroke-width="1.4"/><g fill="#fff"><circle cx="11" cy="3" r="2.6"/><circle cx="3" cy="12" r="2.6"/><circle cx="19" cy="12" r="2.6"/><circle cx="11" cy="12" r="2.6"/><circle cx="11" cy="21" r="2.6"/></g></svg><b>Conexion</b><input id="docname" aria-label="Context name" spellcheck="false"><span class="sp"></span><button id="undo" aria-label="Undo" title="Undo (Ctrl Z)">↶</button><button id="redo" aria-label="Redo" title="Redo (Ctrl Shift Z)">↷</button><button id="open">Open</button><button id="save">Export</button></header>
+<div id="tabs" role="tablist"></div>
+<style>
+#grid{flex:1;overflow:auto;position:relative;outline-offset:-2px;overscroll-behavior:contain}
+#grid table{border-collapse:separate;border-spacing:0;table-layout:fixed}
+#grid th,#grid td{padding:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-weight:400;height:var(--rh)}
+#grid td{text-align:center;cursor:cell;user-select:none;-webkit-user-select:none;font-size:21px;line-height:1;position:relative}
+#grid td i{font-style:normal;font-size:15px;color:var(--mute)}
+#grid th{background:var(--zone);position:sticky;z-index:2;cursor:pointer}
+#grid th.r{left:0;text-align:left;padding:0 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#grid th.c{top:0;height:var(--hh);vertical-align:bottom}#grid th.c span{writing-mode:vertical-rl;transform:rotate(180deg);display:block;margin:auto;max-height:var(--hh);padding-inline:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-stretch:88%;line-height:1.1}
+#grid th.k{left:0;top:0;z-index:3;cursor:default;vertical-align:bottom;text-align:left;padding:7px 9px;color:var(--mute);font-size:13px;height:var(--hh)}
+#grid .e{background:var(--tint)}#grid td.e.n{background:var(--hit)}#grid td.n{background:var(--tint)}#grid th.e,#grid th.n{background:var(--hit)}
+#grid td.s::after{content:"";position:absolute;inset:0;background:var(--ink);opacity:.1}#grid td.cur{box-shadow:inset 0 0 0 2px var(--blue)}
+#grid .off{opacity:.35}#grid th.pad,#grid td.pad{border:0;background:none;cursor:default}
+#grid .add{border:0;background:none;color:var(--blue);width:100%;height:100%;min-height:0;padding:0 9px;text-align:left}#grid th.c .add{display:flex;align-items:flex-end;justify-content:center;padding:6px 0;font-size:20px}
+</style>
+<div id="main"><section id="ctx" aria-label="Context"><div class="tools"><button id="fill" title="Fill selection (all cells if nothing is selected)">Fill</button><button id="clear">Clear</button><button id="invert">Invert</button><button id="xform" aria-haspopup="menu">Transform ▾</button><button id="arrows" title="Show arrow relations ↙ ↗">Arrows</button></div><div id="grid" tabindex="0" role="grid" aria-label="Cross table. Arrow keys move, x sets a cross, dot clears it."></div></section>
+<div id="split" role="separator" aria-orientation="vertical"></div>
+<style>
+#lat{flex:1;display:flex;flex-direction:column;min-height:0}#stage{flex:1;position:relative;min-height:0;overflow:hidden}#dia{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;display:block}#dia .nd,#dia .lb{cursor:pointer}
+#msg{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;padding:24px;background:var(--bg)}#msg p{margin:0;max-width:46ch}
+#busy{position:absolute;top:10px;left:10px;background:var(--ink);color:var(--bg);border-radius:5px;padding:3px 10px;font-size:13px}#hid{position:absolute;left:10px;bottom:8px;color:var(--mute);font-size:13px;pointer-events:none}
+#det{flex:none;border-top:1px solid var(--line);padding:8px 12px;max-height:31%;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 18px;font-size:14px}#det h3{margin:0;font-size:14px;font-weight:600}#det p{margin:0;overflow-wrap:anywhere}#det .w{grid-column:1/-1;color:var(--mute);font-variant-numeric:tabular-nums}
+#det h3::before{content:"";display:inline-block;width:12px;height:6px;margin-right:6px;vertical-align:middle;border-radius:6px 6px 0 0;background:var(--blue)}#det h3.o::before{border-radius:0 0 6px 6px;background:var(--ink)}
+#opt{position:absolute;top:0;right:0;bottom:0;width:min(300px,88%);background:var(--bg);border-left:1px solid var(--line);overflow:auto;padding:12px 14px 30px;z-index:4;box-shadow:-8px 0 24px #0001}#opt h3{font-size:15px;margin:18px 0 8px}#opt h3:first-child{margin-top:0}#opt .f{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;align-items:center;margin-bottom:8px}#opt select{width:100%}#opt .ck{display:flex;gap:9px;align-items:center;padding:4px 0}#opt .ck span{overflow-wrap:anywhere}#opt .row{display:flex;gap:6px;margin-bottom:4px;align-items:center}#opt .row b{flex:1;font-weight:600}#opt .row button{min-height:28px;padding:1px 9px}
+</style>
+<section id="right"><section id="lat" aria-label="Concept lattice"><div class="tools"><select id="kind" aria-label="Layout"><option value="auto">Auto</option><option value="additive">Additive, by chains</option><option value="layered">Fewest crossings</option><option value="freese">Freese 3-D</option><option value="force">Force</option></select><button id="shuffle" title="Try another arrangement">Shuffle</button><span class="sp"></span><button id="zo" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="zi" aria-label="Zoom in">+</button><button id="optb" aria-expanded="false">Options</button></div><div id="stage"><svg id="dia" role="img" aria-label="Line diagram of the concept lattice"></svg><div id="hid"></div><div id="busy" hidden>Computing…</div><div id="msg" hidden></div><div id="opt" hidden></div></div><div id="det"></div></section>
+<style>
+.list{flex:1;overflow:auto;min-height:0}.rule{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;padding:9px 14px;border-bottom:1px solid var(--line);cursor:pointer;width:100%;text-align:left;border-width:0 0 1px;border-radius:0;font-stretch:96%}.rule:hover,.rule.on{background:var(--tint);color:var(--ink)}.rule .q{font-variant-numeric:tabular-nums;color:var(--mute);min-width:3.2em;text-align:right}.rule .t{overflow-wrap:anywhere}.rule .m{grid-column:2;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.blue .t{color:var(--blue)}.red .t{color:var(--red)}.green .t{color:var(--green)}.note{padding:12px 14px;margin:0;color:var(--mute)}.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 16px;padding:8px 14px;border-bottom:1px solid var(--line);flex:none}.ctl label{display:block;font-size:14px}
+#exp{flex:1;overflow:auto}#exp .in{padding:18px 16px 30px;max-width:680px}#exp h2{font-size:23px;line-height:1.22;font-weight:600;margin:0 0 14px;text-wrap:balance}#exp h2 em{font-style:normal;color:var(--blue)}#exp h3{font-size:15px;margin:22px 0 6px}#exp ol{margin:0;padding-left:24px}#exp li{padding:3px 0;overflow-wrap:anywhere}#exp .bt{display:flex;gap:8px;flex-wrap:wrap}#exp p{max-width:62ch}.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chips button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:light-dark(#fff,#0d1330)}.err{color:var(--red)}
+#menu{position:fixed;z-index:20;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 34px #0003;padding:6px;display:grid;gap:1px;min-width:210px;max-width:min(320px,94vw)}#menu button{border:0;text-align:left}#menu button:hover{background:var(--tint)}#menu hr{border:0;border-top:1px solid var(--line);width:100%;margin:5px 0}#menu input{margin-bottom:4px}
+dialog{border:0;border-radius:10px;background:var(--bg);color:var(--ink);padding:0;width:min(720px,94vw);max-height:90dvh;overflow:auto}dialog::backdrop{background:#0b0d1299}dialog .in{padding:18px 20px 22px}dialog h2{font-size:22px;margin:0 0 4px;font-weight:650}dialog h3{font-size:15px;margin:18px 0 8px}dialog header{display:flex;align-items:start;gap:12px}dialog header>div{flex:1}dialog p{margin:4px 0}.wrap{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.wrap input[type=number]{width:5.4em}.wrap label{display:flex;gap:6px;align-items:center}textarea{font:13px/1.4 ui-monospace,Menlo,Consolas,monospace!important;min-height:130px;resize:vertical;display:block}.sc{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.2fr);gap:7px 10px;align-items:center;max-height:42dvh;overflow:auto}.sc span{overflow-wrap:anywhere}
+#toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:6px;padding:8px 15px;z-index:50;max-width:90vw}
+@media(min-width:1000px){#split{display:block}#ctx{flex:none;width:var(--cw,44%)}#tabs [data-t=ctx]{display:none}}
+@media(max-width:999px){#main[data-t=ctx] #right,#main:not([data-t=ctx]) #ctx{display:none}}
+@media(max-width:520px){#top b,#top .sp{display:none}#top button{padding-inline:8px}.tools button,.tools select{padding-inline:9px}#lat .tools .sp{display:none}#kind{flex:1}.sc{grid-template-columns:1fr 1fr}.sc>:nth-child(3n){grid-column:1/-1;margin-bottom:8px}}
+</style>
+<section id="imp" class="list" style="display:flex;flex-direction:column" aria-label="Implications" hidden></section><section id="rul" class="list" style="display:flex;flex-direction:column" aria-label="Association rules" hidden></section><section id="exp" aria-label="Attribute exploration" hidden></section></section></div>
+<div id="status"></div><div id="menu" role="menu" hidden></div><div id="toast" role="status" hidden></div>
+<dialog id="dlg"></dialog>
+<script id="engine">
+/*ENGINE*/
+</script>
+<script id="app">
+/*APP*/
+</script>
+</body></html>

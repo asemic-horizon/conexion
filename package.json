@@ -1,0 +1,13 @@
+{
+  "name": "conexion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Formal concept analysis workbench for the browser, a rebuild of Concept Explorer",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/engine.test.js",
+    "test:ui": "node build.mjs && python3 test/ui_test.py"
+  },
+  "engines": { "node": ">=20" }
+}
