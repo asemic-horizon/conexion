@@ -20,6 +20,14 @@ with sync_playwright() as p:
     before = pg.locator('#ct td.e.m').count(); pg.locator('#lat .n').nth(6).click(); assert pg.locator('#ct td.e.m').count() != before
     pg.click('text=Open this diagram in it'); settle(2000); assert '8 objects | 11 attributes' in st() and '15 concepts' in st()
 
+    # New: blank at once, names typed in place, one undo brings the old context back
+    pg.click('#new'); settle(300); assert '0 objects | 0 attributes' in st() and pg.evaluate('document.activeElement.id') == 'am'
+    for n in ['a1', 'a2; a3', '']: pg.keyboard.type(n); pg.keyboard.press('Enter')
+    assert pg.evaluate('document.activeElement.id') == 'ag'; pg.keyboard.type('o1'); pg.keyboard.press('Enter'); pg.keyboard.type('half-ty'); settle(); pg.keyboard.type('ped'); assert pg.input_value('#ag') == 'half-typed'
+    pg.keyboard.press('Enter'); pg.keyboard.press('Enter'); pg.keyboard.type('x.xx'); settle(); assert '2 objects | 3 attributes | 50% filled' in st(), st()
+    pg.click('#new'); pg.click('#undo'); settle(); assert '2 objects | 3 attributes' in st()
+    fresh = b.new_page(); fresh.goto((ROOT / 'dist/app/index.html').as_uri()); fresh.wait_for_timeout(900); assert '0 objects' in fresh.inner_text('#status'); fresh.click('#msg >> text=Bodies of water'); fresh.wait_for_timeout(1200); assert '28 concepts' in fresh.inner_text('#status'); fresh.close()
+
     # editing, keyboard entry, undo, renaming, transforms
     pg.click('#open'); pg.click('[data-x="0"]'); settle(); s0 = st(); assert '19 concepts' in s0
     cell = lambda g, m: pg.locator(f'#grid td[data-g="{g}"][data-m="{m}"]')

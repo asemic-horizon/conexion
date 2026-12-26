@@ -42,6 +42,7 @@ function job(kind, name, arg, cb) {
   p.w.onerror = () => { wurl = false; p.w = null; here(); };
   p.w.postMessage({ id, name, arg });
 }
+const cancel = kind => { const p = pool[kind]; if (p?.busy) { p.w?.terminate(); p.w = null; p.busy = 0; busy(); } };
 const busy = () => { $('busy').hidden = !pool.lat?.busy; };
 
 // ---------- pipeline
@@ -53,7 +54,8 @@ function setup() {
 }
 function rebuild(force) {
   const keep = sel >= 0 && lat ? keyOf(sel) : null, old = lat && lay && !tooMany ? new Map(lay.x.map((x, i) => [keyOf(i), [x, lay.y[i]]])) : null; setup(); base = rules = null; ruleSel = -1; sel = hov = -1; grid(); buttons(); if (!$('opt').hidden) options();
-  if (!ui.live && !force) { lat = lay = tooMany = null; message('Live update is off.', [['Rebuild', () => rebuild(true)]]); $('dia').innerHTML = ''; detail(); status(); panes(); return; }
+  if (!doc.objects.length || !doc.attributes.length) { cancel('lat'); lat = lay = tooMany = null; $('dia').innerHTML = $('hid').textContent = ''; message(!doc.objects.length && !doc.attributes.length ? 'Name some attributes and objects in the table, or start from:' : `Add ${doc.objects.length ? 'an attribute' : 'an object'} to see the lattice.`, doc.objects.length || doc.attributes.length ? [] : [['Paste or open a table', () => $('open').click()], ...EX.map(x => [x.name, () => load(clone(x))])]); detail(); status(); panes(); return; }
+  if (!ui.live && !force) { cancel('lat'); lat = lay = tooMany = null; message('Live update is off.', [['Rebuild', () => rebuild(true)]]); $('dia').innerHTML = ''; detail(); status(); panes(); return; }
   job('lat', 'lattice', { ...arg(), minsup: ui.minsup, kind: ui.kind, seed: ui.seed, opt: ui }, r => {
     if (r.tooMany) { tooMany = r; lat = lay = null; $('dia').innerHTML = ''; const n = r.tooMany.n, s = r.ice.minsup; message(`${r.tooMany.done ? n.toLocaleString('en') : 'More than ' + n.toLocaleString('en')} concepts. Past 1,200 a line diagram stops being legible, so none is drawn. An iceberg keeps only the concepts shared by many objects.`, [[`Show the ${r.ice.n} concepts with at least ${s} objects`, () => { ui.minsup = s; rebuild(true); }]]); detail(); status(); panes(); return; }
     tooMany = null; message(); lat = r.lat; lat.gn = gs.map(g => doc.objects[g]); lat.mn = ms.map(m => doc.attributes[m]); lay = r.lay; sel = hov = -1; ui.angle = lay.angle ?? null; usePos(); if (keep) sel = lat.int.findIndex((_, i) => keyOf(i) === keep); fit(false); tween(old); detail(); status(); grid(); if (!$('opt').hidden) options();
@@ -70,7 +72,7 @@ const recheck = () => { const E = F.edgesOf(lat); lay.collisions = F.collisions(
 const posNow = () => Object.fromEntries(lay.x.map((x, i) => [keyOf(i), [Math.round(x * 750) / 10, Math.round(lay.y[i] * 550) / 10]]));
 
 // ---------- context grid (windowed table)
-const CW = coarse ? 40 : 33, RH = coarse ? 40 : 31; let arrowCache = null, win = '';
+const CW = coarse ? 40 : 33, RH = coarse ? 40 : 31, AW = 138; let arrowCache = null, win = '';
 const concept = () => hov >= 0 ? hov : sel;
 function grid() {
   const el = $('grid'), G = doc.objects.length, M = doc.attributes.length, W = el.clientWidth || 600, H = el.clientHeight || 400;
@@ -82,16 +84,17 @@ function grid() {
   if (ui.arrows && !arrowCache && G * M < 90000) arrowCache = F.arrows(ctx); const ar = ui.arrows && arrowCache;
   const [a0, a1] = [cur.g, cur.g1].sort((p, q) => p - q), [b0, b1] = [cur.m, cur.m1].sort((p, q) => p - q), many = cur.on && (a0 !== a1 || b0 !== b1);
   const offG = g => doc.maskG && doc.maskG[g] !== '1', offM = m => doc.maskM && doc.maskM[m] !== '1', L = c0 * CW, R = (M - c1) * CW;
-  let t = `<table style="width:${NW + M * CW + 44}px"><colgroup><col style="width:${NW}px">${L ? `<col style="width:${L}px">` : ''}${`<col style="width:${CW}px">`.repeat(c1 - c0)}${R ? `<col style="width:${R}px">` : ''}<col style="width:44px"></colgroup><thead><tr><th class="k">${G} × ${M}</th>${L ? '<th class="pad"></th>' : ''}`;
+  let t = `<table style="width:${NW + M * CW + AW}px"><colgroup><col style="width:${NW}px">${L ? `<col style="width:${L}px">` : ''}${`<col style="width:${CW}px">`.repeat(c1 - c0)}${R ? `<col style="width:${R}px">` : ''}<col style="width:${AW}px"></colgroup><thead><tr><th class="k">${G} × ${M}</th>${L ? '<th class="pad"></th>' : ''}`;
   for (let m = c0; m < c1; m++) t += `<th class="c${N.has(m) ? ' n' : ''}${offM(m) ? ' off' : ''}" data-m="${m}" title="${h(doc.attributes[m])}"><span>${h(doc.attributes[m])}</span></th>`;
-  t += `${R ? '<th class="pad"></th>' : ''}<th class="c"><button class="add" data-add="m" aria-label="Add attribute" title="Add attribute">+</button></th></tr></thead><tbody>${r0 ? `<tr style="height:${r0 * RH}px"><td class="pad"></td></tr>` : ''}`;
+  t += `${R ? '<th class="pad"></th>' : ''}<th class="c a"><input id="am" class="add" placeholder="+ attribute" aria-label="New attribute: type a name and press Enter" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></th></tr></thead><tbody>${r0 ? `<tr style="height:${r0 * RH}px"><td class="pad"></td></tr>` : ''}`;
   for (let g = r0; g < r1; g++) {
     t += `<tr><th class="r${E.has(g) ? ' e' : ''}${offG(g) ? ' off' : ''}" data-g="${g}" title="${h(doc.objects[g])}">${h(doc.objects[g])}</th>${L ? '<td class="pad"></td>' : ''}`; const row = doc.rows[g];
     for (let m = c0; m < c1; m++) { const x = row[m] === '1'; let s = x ? '×' : ''; if (!x && ar) { const d = F.has(ar.down[g], m), u = F.has(ar.up[m], g); s = d && u ? '<i>⤢</i>' : d ? '<i>↙</i>' : u ? '<i>↗</i>' : ''; } t += `<td data-g="${g}" data-m="${m}" class="${E.has(g) ? 'e' : ''}${N.has(m) ? ' n' : ''}${offG(g) || offM(m) ? ' off' : ''}${many && g >= a0 && g <= a1 && m >= b0 && m <= b1 ? ' s' : ''}${cur.on && g === cur.g1 && m === cur.m1 ? ' cur' : ''}">${s}</td>`; }
     t += (R ? '<td class="pad"></td>' : '') + '</tr>';
   }
-  t += `${r1 < G ? `<tr style="height:${(G - r1) * RH}px"><td class="pad"></td></tr>` : ''}<tr><th class="r"><button class="add" data-add="g">+ object</button></th></tr></tbody></table>`;
-  const sx = el.scrollLeft, sy = el.scrollTop; el.innerHTML = t; el.scrollLeft = sx; el.scrollTop = sy;
+  t += `${r1 < G ? `<tr style="height:${(G - r1) * RH}px"><td class="pad"></td></tr>` : ''}<tr><th class="r a"><input id="ag" class="add" placeholder="+ object" aria-label="New object: type a name and press Enter" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></th></tr></tbody></table>`;
+  const sx = el.scrollLeft, sy = el.scrollTop, f = document.activeElement, keep = ['ag', 'am'].map(i => $(i)).filter(Boolean).map(q => [q.id, q.value, q === f, q.selectionStart, q.selectionEnd]);
+  el.innerHTML = t; el.scrollLeft = sx; el.scrollTop = sy; for (const [i, v, on, a, b] of keep) { $(i).value = v; if (on) { $(i).focus({ preventScroll: true }); $(i).setSelectionRange(a, b); } } // redraws must not eat a half-typed name
 }
 let gq = 0; const gridSoon = () => { if (!gq) gq = requestAnimationFrame(() => { gq = 0; grid(); }); };
 $('grid').addEventListener('scroll', () => { const el = $('grid'), G = doc.objects.length, M = doc.attributes.length; const [r0, r1, c0, c1] = win.split(',').map(Number), a = el.scrollTop / RH, b = el.scrollLeft / CW; if ((a < r0 + 1 && r0) || (a + el.clientHeight / RH > r1 - 1 && r1 < G) || (b < c0 + 1 && c0) || (b + el.clientWidth / CW > c1 - 1 && c1 < M)) gridSoon(); });
@@ -107,7 +110,6 @@ $('grid').addEventListener('pointerover', e => { if (!paint) return; const c = e
 addEventListener('pointerup', () => { if (!paint) return; const p = paint; paint = null; if (p.cells) { const [g, m] = p.cells[p.cells.length - 1]; Object.assign(cur, { g, m, g1: g, m1: m }); setCells(p.cells, p.v); } });
 let lastTouch = false; $('grid').addEventListener('pointerup', e => lastTouch = e.pointerType !== 'mouse');
 $('grid').addEventListener('click', e => {
-  const a = e.target.closest('[data-add]'); if (a) return a.dataset.add === 'g' ? addG() : addM();
   const th = e.target.closest('th[data-g],th[data-m]'); if (th) return headMenu(th);
   const c = e.target.closest('td[data-m]'); if (c && lastTouch && !e.shiftKey) { const g = +c.dataset.g, m = +c.dataset.m; Object.assign(cur, { g, m, g1: g, m1: m, on: true }); setCells([[g, m]], 'inv'); }
 });
@@ -122,8 +124,20 @@ $('grid').addEventListener('keydown', e => {
 $('fill').onclick = () => setCells(block(), '1'); $('clear').onclick = () => setCells(block(), '0'); $('invert').onclick = () => setCells(block(), 'inv');
 $('arrows').onclick = () => { ui.arrows = !ui.arrows; $('arrows').classList.toggle('on', ui.arrows); if (ui.arrows && doc.objects.length * doc.attributes.length >= 90000) toast('Arrows are skipped above 90,000 cells.'); grid(); persist(); };
 const fresh = (list, stem) => { let i = list.length + 1; while (list.includes(stem + ' ' + i)) i++; return stem + ' ' + i; };
-const addG = () => { commit({ ...doc, objects: [...doc.objects, fresh(doc.objects, 'object')], rows: [...doc.rows, bitsOf(doc.attributes.length)], maskG: doc.maskG && doc.maskG + '1' }); $('grid').scrollTop = 1e7; };
-const addM = () => { commit({ ...doc, attributes: [...doc.attributes, fresh(doc.attributes, 'attribute')], rows: doc.rows.map(r => r + '0'), maskM: doc.maskM && doc.maskM + '1', pos: null }); $('grid').scrollLeft = 1e7; };
+function addNames(side, list) { // several names at once are fine: “;”, tabs and line breaks separate them
+  const k = side === 'g' ? 'objects' : 'attributes', add = [...new Set(list.map(v => v.trim()).filter(Boolean))].filter(v => !doc[k].includes(v)), n = add.length; if (!n) { if (list.some(v => v.trim())) toast('That name is already taken.'); return; }
+  commit(side === 'g' ? { ...doc, objects: [...doc.objects, ...add], rows: [...doc.rows, ...add.map(() => bitsOf(doc.attributes.length))], maskG: doc.maskG && doc.maskG + '1'.repeat(n) } : { ...doc, attributes: [...doc.attributes, ...add], rows: doc.rows.map(r => r + bitsOf(n)), maskM: doc.maskM && doc.maskM + '1'.repeat(n), pos: null });
+  $('grid')[side === 'g' ? 'scrollTop' : 'scrollLeft'] = 1e7;
+}
+const addKey = e => e.target.id === 'ag' ? 'g' : e.target.id === 'am' ? 'm' : null;
+$('grid').addEventListener('keydown', e => { // Enter adds and stays; Enter on an empty box moves on: attributes, objects, cells
+  const side = addKey(e); if (!side || e.isComposing) return; if (e.key === 'Escape') { e.target.value = ''; return $('grid').focus(); } if (e.key !== 'Enter') return; e.preventDefault();
+  const v = e.target.value; if (v.trim()) { e.target.value = ''; return addNames(side, v.split(';')); }
+  if (side === 'm') { $('grid').scrollTop = 1e7; $('grid').scrollLeft = 0; $('ag').focus({ preventScroll: true }); } else if (doc.objects.length && doc.attributes.length) { Object.assign(cur, { g: 0, m: 0, g1: 0, m1: 0, on: true }); $('grid').scrollTop = $('grid').scrollLeft = 0; $('grid').focus({ preventScroll: true }); grid(); }
+});
+$('grid').addEventListener('paste', e => { const side = addKey(e), t = e.clipboardData.getData('text'); if (side && /[\t\n]/.test(t.trim())) { e.preventDefault(); addNames(side, t.split(/[\t\r\n]+/)); } });
+const BLANK = { name: '', objects: [], attributes: [], rows: [], pos: null, maskG: null, maskM: null };
+$('new').onclick = () => { ui.tab = 'ctx'; panes(); if (doc.objects.length || doc.attributes.length) load(clone(BLANK), 0, 'New context. Undo brings the previous one back.'); $('am').value = $('ag').value = ''; $('am').focus({ preventScroll: true }); };
 const pick = (d, G, M) => ({ ...d, objects: G.map(g => d.objects[g]), attributes: M.map(m => d.attributes[m]), rows: G.map(g => M.map(m => d.rows[g][m]).join('')), maskG: d.maskG && G.map(g => d.maskG[g]).join(''), maskM: d.maskM && M.map(m => d.maskM[m]).join(''), pos: M.length === d.attributes.length && M.every((m, i) => m === i) ? d.pos : null });
 const seqn = n => Array.from({ length: n }, (_, i) => i);
 function headMenu(th) {
@@ -212,7 +226,7 @@ function detail() {
   const k = concept(); if (!lat || k < 0) { $('det').innerHTML = `<p class="w">${lat ? (coarse ? 'Tap' : 'Hover or click') + ' a node to read its concept. Drag a node to move it, or the ground to pan.' : 'No diagram.'}</p>`; return; }
   const E = F.list(lat.ext[k]).map(oname), I = F.list(lat.int[k]).map(aname); $('det').innerHTML = `<div><h3 class="o">Extent, ${E.length}</h3><p>${setx(E, 60)}</p></div><div><h3>Intent, ${I.length}</h3><p>${setx(I, 60)}</p></div><p class="w">support ${lat.G ? (100 * lat.supp[k] / lat.G).toFixed(0) : 0}%${lat.stab ? ` · stability ${lat.stab[k].toFixed(3)}` : ''} · ${lat.up[k].length} above · ${lat.down[k].length} below</p>`;
 }
-function message(t, btns = []) { const m = $('msg'); m.hidden = !t; if (!t) return; m.innerHTML = `<p>${h(t)}</p>${btns.map((b, i) => `<button class="go" data-i="${i}">${h(b[0])}</button>`).join('')}`; m.onclick = e => { const b = e.target.closest('[data-i]'); if (b) btns[b.dataset.i][1](); }; }
+function message(t, btns = []) { const m = $('msg'); m.hidden = !t; if (!t) return; m.innerHTML = `<p>${h(t)}</p><div class="wrap">${btns.map((b, i) => `<button${i ? '' : ' class="go"'} data-i="${i}">${h(b[0])}</button>`).join('')}</div>`; m.onclick = e => { const b = e.target.closest('[data-i]'); if (b) btns[b.dataset.i][1](); }; }
 $('kind').onchange = e => { ui.kind = e.target.value; ui.seed = 1; relayout(); }; $('shuffle').onclick = () => { ui.seed++; relayout(); };
 
 // ---------- diagram options and sub-context
@@ -274,11 +288,11 @@ function showExp() {
 // ---------- open, import, export
 const dlg = $('dlg'); dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 const frame = (t, sub, body) => { dlg.innerHTML = `<div class="in"><header><div><h2>${t}</h2><p>${sub}</p></div><button id="dx" aria-label="Close">✕</button></header>${body}</div>`; $('dx').onclick = () => dlg.close(); if (!dlg.open) dlg.showModal(); };
-function load(d, how) { if (d.objects.length > 20000 || d.attributes.length > 2000) return toast('Too large for the browser: the ceiling is 20,000 objects by 2,000 attributes.'); if (d.pos && !how) labOff = {}; ui.minsup = 0; ex = null; cur.on = false; $('grid').scrollTop = $('grid').scrollLeft = 0; commit({ name: d.name || '', objects: d.objects, attributes: d.attributes, rows: d.rows, pos: d.pos || null, maskG: d.maskG || null, maskM: d.maskM || null }); $('docname').value = doc.name; dlg.close(); toast('Opened. Undo brings the previous context back.'); }
+function load(d, how, say) { if (d.objects.length > 20000 || d.attributes.length > 2000) return toast('Too large for the browser: the ceiling is 20,000 objects by 2,000 attributes.'); if (d.pos && !how) labOff = {}; ui.minsup = 0; ex = null; cur.on = false; $('grid').scrollTop = $('grid').scrollLeft = 0; commit({ name: d.name || '', objects: d.objects, attributes: d.attributes, rows: d.rows, pos: d.pos || null, maskG: d.maskG || null, maskM: d.maskM || null }); $('docname').value = doc.name; dlg.close(); toast(say || 'Opened. Undo brings the previous context back.'); }
 function take(text, file) { try { const r = F.read(text, file); r.table ? scaling(r.table, (file || '').replace(/\.\w+$/, '')) : load(r); } catch (e) { const el = $('oe'); el ? el.textContent = e.message : toast(e.message); } }
 const GEN = { empty: ['Blank', (g, m) => seqn(g).map(() => bitsOf(m))], random: ['Random, 30% filled', (g, m) => seqn(g).map(() => seqn(m).map(() => Math.random() < .3 ? '1' : '0').join(''))], bool: ['Contranominal scale', n => seqn(n).map(i => seqn(n).map(j => i !== j ? '1' : '0').join(''))], nom: ['Nominal scale', n => seqn(n).map(i => seqn(n).map(j => i === j ? '1' : '0').join(''))], ord: ['Ordinal scale', n => seqn(n).map(i => seqn(n).map(j => i <= j ? '1' : '0').join(''))], inter: ['Interordinal scale', n => seqn(n).map(i => seqn(n).map(j => i <= j ? '1' : '0').join('') + seqn(n).map(j => i >= j ? '1' : '0').join(''))] };
 $('open').onclick = () => {
-  frame('Open a context', 'ConExp .cex, Burmeister .cxt, .csv, .oal, or JSON from the PyPI concepts package. Files stay in this browser.', `<div class="wrap" style="margin-top:12px"><button class="go" id="of">Choose a file</button><input type="file" id="ofi" hidden></div><h3>Examples</h3><div class="wrap">${EX.map((x, i) => `<button data-x="${i}">${h(x.name)}</button>`).join('')}</div><h3>New</h3><div class="wrap"><select id="nk" aria-label="Kind">${Object.entries(GEN).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select><label><input type="number" id="ng" min="1" max="500" value="6">objects</label><label id="nml"><input type="number" id="nm" min="1" max="200" value="6">attributes</label><button id="nn">Create</button></div><h3>Paste a table</h3><textarea id="ot" placeholder="Any of the formats above, or cells copied from a spreadsheet. Numbers and categories are scaled in the next step." aria-label="Table text"></textarea><p class="err" id="oe"></p><button id="og">Read text</button><p style="margin-top:20px;color:var(--mute);font-size:13px">Modelled on <a style="color:inherit" href="https://conexp.sourceforge.net/">Concept Explorer</a>. Concept enumeration ported from <a style="color:inherit" href="https://github.com/xflr6/concepts">concepts</a> by Sebastian Bank, MIT, which also supplies the examples.</p>`);
+  frame('Open a context', 'ConExp .cex, Burmeister .cxt, .csv, .oal, or JSON from the PyPI concepts package. Files stay in this browser.', `<div class="wrap" style="margin-top:12px"><button class="go" id="of">Choose a file</button><input type="file" id="ofi" hidden></div><h3>Examples</h3><div class="wrap">${EX.map((x, i) => `<button data-x="${i}">${h(x.name)}</button>`).join('')}</div><h3>Generate</h3><div class="wrap"><select id="nk" aria-label="Kind">${Object.entries(GEN).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select><label><input type="number" id="ng" min="1" max="500" value="6">objects</label><label id="nml"><input type="number" id="nm" min="1" max="200" value="6">attributes</label><button id="nn">Create</button></div><h3>Paste a table</h3><textarea id="ot" placeholder="Any of the formats above, or cells copied from a spreadsheet. Numbers and categories are scaled in the next step." aria-label="Table text"></textarea><p class="err" id="oe"></p><button id="og">Read text</button><p style="margin-top:20px;color:var(--mute);font-size:13px">Modelled on <a style="color:inherit" href="https://conexp.sourceforge.net/">Concept Explorer</a>. Concept enumeration ported from <a style="color:inherit" href="https://github.com/xflr6/concepts">concepts</a> by Sebastian Bank, MIT, which also supplies the examples.</p>`);
   $('of').onclick = () => $('ofi').click(); $('ofi').onchange = async e => { const f = e.target.files[0]; if (f) take(await f.text(), f.name); }; $('og').onclick = () => take($('ot').value, ''); dlg.querySelectorAll('[data-x]').forEach(b => b.onclick = () => load(clone(EX[b.dataset.x]))); $('nk').onchange = () => $('nml').hidden = !['empty', 'random'].includes($('nk').value);
   $('nn').onclick = () => { const k = $('nk').value, g = Math.max(1, Math.min(500, +$('ng').value || 1)), m = Math.max(1, Math.min(200, +$('nm').value || 1)), rows = GEN[k][1](g, m), M = rows[0].length, sc = !['empty', 'random'].includes(k); load({ name: k === 'empty' ? 'Untitled' : GEN[k][0], objects: seqn(rows.length).map(i => sc ? `${i + 1}` : `object ${i + 1}`), attributes: seqn(M).map(j => k === 'bool' ? `≠ ${j + 1}` : k === 'nom' ? `= ${j + 1}` : k === 'ord' ? `≤ ${j + 1}` : k === 'inter' ? (j < g ? `≤ ${j + 1}` : `≥ ${j - g + 1}`) : `attribute ${j + 1}`), rows }); };
 };
@@ -336,7 +350,7 @@ document.fonts?.ready.then(() => drawSoon());
 
 const start = s => {
   let d = s; if (!d?.doc) try { d = JSON.parse(localStorage.getItem('conexion.v1')); } catch { }
-  if (d?.doc?.objects) { doc = d.doc; Object.assign(ui, d.ui || {}); ex = d.ex || null; if (ex) ex.hist = []; } else doc = { ...clone(EX[0]), pos: null, maskG: null, maskM: null };
+  if (d?.doc?.objects) { doc = d.doc; Object.assign(ui, d.ui || {}); ex = d.ex || null; if (ex) ex.hist = []; } else { doc = clone(BLANK); ui.tab = 'ctx'; }
   $('kind').value = ui.kind; $('arrows').classList.toggle('on', ui.arrows); if (ui.cw) $('ctx').style.setProperty('--cw', ui.cw + '%'); panes(); rebuild();
   const x = EX.find(x => x.slug && '#' + x.slug === location.hash); if (x) { history.replaceState(null, '', location.pathname); if (JSON.stringify(doc.rows) !== JSON.stringify(x.rows)) load(clone(x)); } // deep link to a bundled example
 };
