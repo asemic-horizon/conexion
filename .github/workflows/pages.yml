@@ -1,28 +1,39 @@
 name: pages
 on:
-  push: { branches: [main] }
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
-concurrency: { group: pages-${{ github.ref }}, cancel-in-progress: true }
-permissions: { contents: read }
+permissions:
+  contents: read
+concurrency:
+  group: "pages-${{ github.ref }}"
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with:
+          node-version: 22
       - run: npm test
       - run: npm run build
-        env: { REPO_URL: "${{ github.server_url }}/${{ github.repository }}" }
+        env:
+          REPO_URL: "${{ github.server_url }}/${{ github.repository }}"
       - uses: actions/upload-pages-artifact@v3
-        with: { path: dist }
+        with:
+          path: dist
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
-    permissions: { pages: write, id-token: write }
-    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: "${{ steps.deployment.outputs.page_url }}"
     steps:
-      - id: d
+      - id: deployment
         uses: actions/deploy-pages@v4
