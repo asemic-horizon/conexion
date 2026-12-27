@@ -32,6 +32,7 @@ A workbench for formal concept analysis that runs in the browser: a rebuild of S
 
 ## Known limits
 
+- Options → "Hide empty top and bottom" affects the drawing and its SVG, PNG and TikZ exports only. Counts, rules and `.cex` files keep both concepts.
 - Diagrams stop at 1,200 concepts; above that the app offers an iceberg lattice.
 - The implication base uses plain NextClosure, exponential in the worst case. Wide contexts are slow.
 - `.cex` files round-trip here and conexp-ng's examples load, but output has not been opened in the Java ConExp 1.3.

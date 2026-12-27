@@ -36,6 +36,16 @@ with sync_playwright() as p:
     pg.locator('#grid th[data-g="0"]').click(); pg.fill('#mval', 'leech'); pg.keyboard.press('Enter'); settle(); assert 'leech' in pg.text_content('#dia')
     pg.click('#xform'); pg.click('#menu >> text=Reduce context'); settle(); assert '19 concepts' in st(); pg.click('#undo'); settle()
 
+    # hide empty extremes: this example's top carries an attribute and stays, its bottom is empty and goes
+    edges = lambda: pg.locator('#dia > g:first-child line').count()
+    n0, e0 = pg.locator('.nd').count(), edges(); pg.click('#optb'); pg.check('#o-trim'); settle(300)
+    assert pg.locator('.nd').count() == n0 - 1 and edges() < e0 and pg.locator('.nd[data-i="18"]').count() == 0 and '1 empty hidden' in st()
+    m = pg.locator('.nd[data-i="17"]').bounding_box(); pg.click('#optb'); mx, my = m['x'] + m['width'] / 2, m['y'] + m['height'] / 2
+    pg.mouse.move(mx, my); pg.mouse.down(); pg.mouse.move(mx, my + 150, steps=6); pg.mouse.up(); settle(300); assert pg.locator('.nd[data-i="17"]').bounding_box()['y'] - m['y'] > 140  # no invisible wall
+    pg.click('#save'); pg.click('[data-f=tex]'); assert 'c18' not in pg.input_value('#et'); pg.click('[data-f=cex]'); assert pg.input_value('#et').count('<LineDiagramFigure') == 19; pg.click('#dx')
+    pg.click('#optb'); pg.uncheck('#o-trim'); settle(300); assert pg.locator('.nd').count() == n0
+    y = pg.evaluate("[17,18].map(i => +document.querySelector(`.nd[data-i='${i}']`).getAttribute('transform').split(/[ )]/)[1])"); assert y[1] > y[0]; pg.click('#optb'); pg.click('#undo'); settle()
+
     # drag a node, export .cex, reload it: same diagram
     n = pg.locator('.nd').nth(4).bounding_box(); x, y = n['x'] + n['width'] / 2, n['y'] + n['height'] / 2
     pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + 30, y + 20, steps=6); pg.mouse.up(); settle(400); assert 'hand-placed' in st(); s1 = st()
