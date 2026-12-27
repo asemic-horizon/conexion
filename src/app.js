@@ -18,7 +18,9 @@ function commit(next, o = {}) { // every change to the document passes here
 }
 function apply(o = {}) { persist(); if (o.posOnly) { usePos(); draw(); status(); buttons(); return; } rebuild(); }
 function travel(a, b) { if (!a.length) return; b.push(JSON.stringify(doc)); doc = JSON.parse(a.pop()); if (ex?.on) { ex.on = false; ex.note = 'Undo changed the context, so the exploration stopped.'; } apply(); }
-let pt; function persist() { clearTimeout(pt); pt = setTimeout(() => { try { localStorage.setItem('conexion.v1', JSON.stringify(state())); } catch { } }, 250); }
+let pt = 0; const saveNow = () => { clearTimeout(pt); pt = 0; try { localStorage.setItem('conexion.v1', JSON.stringify(state())); } catch { } };
+function persist() { clearTimeout(pt); pt = setTimeout(saveNow, 250); }
+addEventListener('pagehide', () => pt && saveNow()); // closing the tab must not lose the last edit
 const state = () => ({ doc, ui, ex: ex && { L: ex.L, on: false, note: ex.on ? 'The page reloaded during an exploration. Start again to continue; confirmed objects are in the context.' : ex.note } });
 
 // ---------- worker jobs. One worker per kind; a newer request replaces the running one
