@@ -59,8 +59,22 @@ with sync_playwright() as p:
     # too many concepts: iceberg offered
     opn(FIX / 'segments.cxt'); assert '11,878' in pg.inner_text('#msg'); pg.click('#msg button'); settle(2500); assert '115 concepts' in st()
 
-    # many-valued table with decimal commas
-    pg.click('#open'); pg.fill('#ot', 'UF;PIB;regiao\nSP;62,1;SE\nBA;24,8;NE\nRS;50,7;S\nAM;28,0;N'); pg.click('#og'); pg.click('#sg'); settle(); assert '4 objects | 4 attributes' not in st() and '4 objects' in st()
+    # import: detection, live binning, bulk settings, own cuts, revisiting; Windows-1252 file with decimal commas
+    csv = 'UF;PIB per capita;população;região;setores;costa\n' + '\n'.join(f'{u};{g};{q};{r};{t};{c}' for u, g, q, r, t, c in [
+        ('São Paulo', '62,1', '44.411.238', 'SE', 'indústria, serviços', 'sim'), ('Bahia', '24,8', '14.141.626', 'NE', 'agro, serviços', 'sim'), ('Amazonas', '28,0', '3.941.613', 'N', 'indústria', 'não'),
+        ('Goiás', '37,4', '7.056.495', 'CO', 'agro', 'não'), ('Paraná', '47,4', '11.444.380', 'S', 'agro, indústria', 'sim'), ('Ceará', '21,1', 'NA', 'NE', 'serviços', 'sim'), ('Rio de Janeiro', '55,0', '16.055.174', 'SE', 'serviços', 'sim')])
+    (OUT / 'ufs.csv').write_bytes(csv.encode('cp1252')); opn(OUT / 'ufs.csv')
+    val = lambda i: pg.input_value(i); chips = lambda c: pg.locator(f'[data-c="{c}"] .out p span').all_inner_texts()
+    assert [val(f'#ik{i}') for i in range(1, 6)] == ['num', 'num', 'cat', 'list', 'bin'] and 'São Paulo' not in chips(3) and '1 missing' in pg.inner_text('[data-c="2"] .hd') and '44,411,238' in pg.inner_text('[data-c="2"] .hd')
+    assert len(chips(1)) == 4 and chips(4) == ['indústria 3', 'serviços 4', 'agro 3'] and chips(3)[0] == 'SE 2'
+    if os.environ.get('SHOTS'): pg.screenshot(path=os.environ['SHOTS'] + '/imp1.png')
+    pg.select_option('#bm', 'kmeans'); pg.fill('#bk', '3'); pg.keyboard.press('Tab'); assert len(chips(1)) == len(chips(2)) == 3 and val('#im2') == 'kmeans'
+    pg.select_option('#ie1', 'ge'); assert len(chips(1)) == 2 and chips(1)[0].startswith('≥')
+    pg.fill('#ic1', '30 ; 50'); assert chips(1) == ['≥ 30 4', '≥ 50 2'] and val('#im1') == 'own' and val('#bm') == ''
+    pg.check('#ix'); assert chips(2)[-1] == 'missing 1'; settle(700); assert 'concepts' in pg.inner_text('#isum')
+    pg.click('#ig'); settle(); assert '7 objects | 15 attributes' in st(), st(); assert 'região: SE' in pg.text_content('#dia')
+    pg.reload(); settle(); pg.click('#xform'); pg.click('#menu >> text=Change the import'); assert val('#ic1') == '30 ; 50' and val('#im2') == 'kmeans' and pg.is_checked('#ix')
+    pg.select_option('#ik4', 'skip'); pg.click('#ig'); settle(); assert '7 objects | 12 attributes' in st(); pg.click('#undo'); settle(); assert '15 attributes' in st()
 
     # exploration with divisibility on 1..30 as the expert
     pg.click('#open'); pg.fill('#ot', 'B\n\n0\n4\n\ndiv2\ndiv3\ndiv4\ndiv6\n'); pg.click('#og'); settle(); pg.click('[data-t=exp]'); pg.click('#xb')

@@ -317,18 +317,72 @@ const FCA = (() => {
     if (!r.table && !r.name) r.name = file.replace(/\.\w+$/, ''); return r;
   }
 
+  // ---------- binning, after sklearn's KBinsDiscretizer. Returns k+1 edges; bins are [a, b), the last one closed
+  function binEdges(values, k, method) {
+    const x = Float64Array.from(values).sort(), n = x.length; if (!n) return []; const lo = x[0], hi = x[n - 1]; if (lo === hi) return [lo, hi];
+    let e;
+    if (method === 'uniform') return Array.from({ length: k + 1 }, (_, i) => i === k ? hi : lo + (hi - lo) * i / k);
+    if (method === 'quantile') e = Array.from({ length: k + 1 }, (_, i) => { const t = n * i, j = Math.floor(t / k); return !i ? lo : i === k ? hi : t % k ? x[j] : (x[j - 1] + x[j]) / 2; }); // averaged inverted CDF, sklearn's default
+    else if (method === 'kmeans') { const c = kmeans1d(x, k); e = [lo, ...c.slice(1).map((v, i) => (v + c[i]) / 2), hi]; }
+    else throw Error('Unknown binning method ' + method);
+    return e.filter((v, i) => !i || v - e[i - 1] > 1e-8);
+  }
+  // Exact 1-D k-means on sorted data: dynamic programming with divide and conquer, so no starting points and no local optima
+  function kmeans1d(x, k) {
+    const v = [], w = []; for (const a of x) if (v.length && v[v.length - 1] === a) w[w.length - 1]++; else { v.push(a); w.push(1); }
+    const m = v.length; k = Math.min(k, m); const mid = v.reduce((a, b, i) => a + b * w[i], 0) / x.length, W = new Float64Array(m + 1), S = new Float64Array(m + 1), Q = new Float64Array(m + 1);
+    for (let i = 0; i < m; i++) { const d = v[i] - mid; W[i + 1] = W[i] + w[i]; S[i + 1] = S[i] + w[i] * d; Q[i + 1] = Q[i] + w[i] * d * d; }
+    const cost = (a, b) => { const s = S[b] - S[a]; return Math.max(0, Q[b] - Q[a] - s * s / (W[b] - W[a])); }; // items a..b-1
+    let D = new Float64Array(m + 1).fill(Infinity); D[0] = 0; const from = [];
+    for (let q = 1; q <= k; q++) {
+      const E = new Float64Array(m + 1).fill(Infinity), T = new Int32Array(m + 1), todo = [[q, m, q - 1, m - 1]];
+      while (todo.length) { const [a, b, oa, ob] = todo.pop(); if (a > b) continue; const c = (a + b) >> 1; let best = Infinity, at = oa; for (let o = oa; o <= Math.min(ob, c - 1); o++) { const z = D[o] + cost(o, c); if (z < best) { best = z; at = o; } } E[c] = best; T[c] = at; todo.push([a, c - 1, oa, at], [c + 1, b, at, ob]); }
+      D = E; from.push(T);
+    }
+    const c = []; for (let q = k, b = m; q > 0; q--) { const a = from[q - 1][b]; c.unshift(mid + (S[b] - S[a]) / (W[b] - W[a])); b = a; } return c;
+  }
+  // Shortest number near the cut that sorts the data the same way, so that a label never disagrees with its column
+  function neat(c, x) { let lo = -Infinity, hi = Infinity, a = Infinity, b = -Infinity; for (const v of x) { if (v < c) { if (v > lo) lo = v; } else if (v < hi) hi = v; if (v < a) a = v; if (v > b) b = v; } for (let p = 1; p < 16; p++) { const r = +c.toPrecision(p); if (r > lo && r <= hi && Math.abs(r - c) <= (b - a) * .01) return r; } return c; }
+
   // ---------- conceptual scaling of many-valued tables
-  const num = (v, delim) => { let s = String(v).trim(); if (delim !== ',' && /^[-+]?[\d.]*,\d+$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); return s !== '' && !isNaN(+s) ? +s : NaN; };
-  function profile(table) { return table.head.map((h, i) => { const v = table.body.map(r => r[i]), f = v.filter(x => x !== ''), n = f.map(x => num(x, table.delim)), numeric = f.length > 0 && n.every(x => !isNaN(x)), d = [...new Set(f)]; const bin = d.every(x => YES.has(x.toLowerCase()) || NO.has(x.toLowerCase())); let cuts = []; if (numeric) { const s = [...n].sort((a, b) => a - b), u = [...new Set(s)]; const at = p => { const k = (s.length - 1) * p, a = Math.floor(k); return s[a] + (s[Math.min(a + 1, s.length - 1)] - s[a]) * (k - a); }; cuts = u.length <= 5 ? u : [...new Set([.25, .5, .75].map(p => +at(p).toPrecision(4)))]; } return { name: h || 'column ' + (i + 1), distinct: d.length, numeric, cuts, scale: bin ? 'binary' : numeric ? 'ge' : d.length > 40 ? 'skip' : 'nominal' }; }); }
-  function scale(table, specs, idCol = true) {
-    const cols = []; specs.forEach((s, i) => { if ((idCol && !i) || s.scale === 'skip') return; const v = table.body.map(r => r[i]);
-      if (s.scale === 'binary') cols.push([s.name, v.map(x => YES.has(x.toLowerCase()))]);
-      else if (s.scale === 'nominal') [...new Set(v.filter(x => x !== ''))].forEach(d => cols.push([s.name + ': ' + d, v.map(x => x === d)]));
-      else { const n = v.map(x => num(x, table.delim)); if (s.scale !== 'ge') s.cuts.forEach(c => cols.push([s.name + ' ≤ ' + c, n.map(x => x <= c)])); if (s.scale !== 'le') s.cuts.forEach(c => cols.push([s.name + ' ≥ ' + c, n.map(x => x >= c)])); } });
-    if (!cols.length) throw Error('Every column is skipped. Pick a scale for at least one.');
-    return plain('', table.body.map((r, g) => idCol ? r[0] : String(g + 1)), cols.map(c => c[0]), table.body.map((_, g) => cols.map(c => c[1][g] ? '1' : '0').join('')));
+  const GAP = /^(|n\/?a|#n\/a|nan|null|\.\.|\.\.\.)$/i, SEPS = [';', '|', ',', '/'];
+  const TRUE = /^(1|x|×|✓|true|yes|sim)$/i, FALSE = /^(0|false|no|não|nao)$/i;
+  function decimalMark(vals) { // vote on unambiguous numbers; 1.234 and 1,234 alone decide nothing
+    let c = 0, p = 0; for (let v of vals) { v = v.replace(/[^\d.,]/g, ''); const nc = v.split(',').length - 1, np = v.split('.').length - 1, tri = /^\d{1,3}[.,]\d{3}$/.test(v); if (nc && np) v.lastIndexOf(',') > v.lastIndexOf('.') ? c++ : p++; else if (nc > 1) p++; else if (np > 1) c++; else if (!tri) { if (nc) c++; if (np) p++; } }
+    return c > p ? ',' : p > c ? '.' : null;
+  }
+  function number(v, mark) { let s = v.replace(/^(R\$|US\$|[$€£])|[\s\u00a0%]/g, '').replace(/^(R\$|US\$|[$€£])/, '').replace(/^\((.+)\)$/, '-$1').replace('−', '-'); s = mark === ',' ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, ''); return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s) ? +s : NaN; }
+  function profile(table, mark = 'auto') { // one import spec per column, with sensible defaults
+    const digits = i => table.body.map(r => r[i]).filter(x => /^[^\p{L}]*\d[^\p{L}]*$/u.test(x.replace(/^(R|US)\$/, ''))), file = decimalMark(table.head.flatMap((_, i) => digits(i))); // columns that cannot tell follow the rest of the file
+    return table.head.map((h, i) => {
+      const v = table.body.map(r => r[i]), f = v.filter(x => !GAP.test(x)), d = [...new Set(f)], mk1 = mark === 'auto' ? decimalMark(digits(i)) || file || (table.delim === ',' || !f.some(x => x.includes(',')) ? '.' : ',') : mark, nums = v.map(x => GAP.test(x) ? NaN : number(x, mk1)), ok = nums.filter(x => !isNaN(x)), numeric = ok.length > 0 && ok.length >= f.length * .9;
+      const bin = d.length > 0 && d.every(x => TRUE.test(x) || FALSE.test(x)), items = q => f.flatMap(x => x.split(q).map(y => y.trim()).filter(Boolean)), sep = numeric || bin ? null : SEPS.find(q => { if (f.filter(x => x.includes(q)).length < f.length * .3) return false; const t = items(q); return t.length >= 1.5 * new Set(t).size && t.every(y => y.length <= 40); });
+      const ident = !numeric && d.length > 12 && d.length > f.length * .8;
+      return { name: h || 'column ' + (i + 1), mark: mk1, distinct: d.length, missing: v.length - f.length, odd: numeric ? [...new Set(v.filter((x, g) => isNaN(nums[g]) && !GAP.test(x)))] : [], canNum: ok.length > 0, nums, min: ok.length ? ok.reduce((a, b) => a < b ? a : b) : null, max: ok.length ? ok.reduce((a, b) => a > b ? a : b) : null, kind: !d.length ? 'skip' : bin ? 'bin' : numeric ? 'num' : sep ? 'list' : ident ? 'skip' : 'cat', method: numeric && new Set(ok).size <= 5 && ok.length >= 2 * new Set(ok).size ? 'each' : 'quantile', k: 4, enc: 'bin', cuts: [], top: 20, sep: sep || ',' };
+    });
+  }
+  function nameColumn(table) { const U = table.head.map((_, i) => { const v = table.body.map(r => r[i]); return v.every(x => x !== '') && new Set(v).size === v.length; }), text = i => table.body.some(r => isNaN(number(r[i], '.')) && isNaN(number(r[i], ','))); const t = U.findIndex((u, i) => u && text(i)); return t >= 0 ? t : U[0] && (!table.head[0] || /^(id|key|code|c[oó]d.*|name|nome|year|ano)$/i.test(table.head[0])) ? 0 : -1; }
+  function cutsOf(s) { const x = s.nums.filter(v => !isNaN(v)); return s.method === 'own' ? [...new Set(s.cuts)].sort((a, b) => a - b) : s.method === 'each' ? [] : [...new Set(binEdges(x, s.k, s.method).slice(1, -1).map(c => neat(c, x)))]; }
+  function expand(table, i, s, gaps = false) { // attributes made from one column: {out: [[name, [bool]]], dropped}
+    const v = table.body.map(r => r[i]), out = [], n = s.name; let dropped = 0; const put = (name, bits) => { if (!bits.some(Boolean) || out.some(o => o[1].every((b, g) => b === bits[g]))) dropped++; else out.push([name, bits]); };
+    const freq = xs => { const m = new Map(); for (const x of xs) m.set(x, (m.get(x) || 0) + 1); return m; }, pickTop = m => { const all = [...m.keys()]; if (all.length <= s.top) return [all, []]; const k = new Set([...all].sort((a, b) => m.get(b) - m.get(a)).slice(0, s.top)); return [all.filter(x => k.has(x)), all.filter(x => !k.has(x))]; };
+    if (s.kind === 'skip') return { out, dropped };
+    if (s.kind === 'bin') out.push([n, v.map(x => TRUE.test(x))]);
+    if (s.kind === 'cat') { const [keep, rest] = pickTop(freq(v.filter(x => !GAP.test(x)))), r = new Set(rest); for (const d of keep) out.push([n + ': ' + d, v.map(x => x === d)]); if (rest.length) out.push([`${n}: other (${rest.length})`, v.map(x => r.has(x))]); }
+    if (s.kind === 'list') { const L = v.map(x => GAP.test(x) ? [] : [...new Set(x.split(s.sep).map(y => y.trim()).filter(Boolean))]), [keep, rest] = pickTop(freq(L.flat())), r = new Set(rest); for (const d of keep) out.push([n + ': ' + d, L.map(x => x.includes(d))]); if (rest.length) out.push([`${n}: other (${rest.length})`, L.map(x => x.some(y => r.has(y)))]); }
+    if (s.kind === 'num') {
+      const x = s.nums; // NaN fails every comparison, so gaps get no cross
+      if (s.method === 'each') { const u = [...new Set(x.filter(a => !isNaN(a)))].sort((a, b) => a - b).slice(0, 200); if (s.enc === 'bin') u.forEach(c => put(`${n} = ${c}`, x.map(a => a === c))); if (s.enc === 'le' || s.enc === 'both') u.slice(0, -1).forEach(c => put(`${n} ≤ ${c}`, x.map(a => a <= c))); if (s.enc === 'ge' || s.enc === 'both') u.slice(1).forEach(c => put(`${n} ≥ ${c}`, x.map(a => a >= c))); }
+      else { const c = cutsOf(s), m = c.length; if (s.enc === 'bin' && m) { put(`${n} < ${c[0]}`, x.map(a => a < c[0])); for (let q = 1; q < m; q++) put(`${n} [${c[q - 1]}, ${c[q]})`, x.map(a => a >= c[q - 1] && a < c[q])); put(`${n} ≥ ${c[m - 1]}`, x.map(a => a >= c[m - 1])); } if (s.enc === 'le' || s.enc === 'both') c.forEach(t => put(`${n} < ${t}`, x.map(a => a < t))); if (s.enc === 'ge' || s.enc === 'both') c.forEach(t => put(`${n} ≥ ${t}`, x.map(a => a >= t))); }
+    }
+    if (gaps) { const g = v.map((x, r) => GAP.test(x) || (s.kind === 'num' && isNaN(s.nums[r]))); if (g.some(Boolean)) out.push([n + ': missing', g]); }
+    return { out, dropped };
+  }
+  function scale(table, specs, { id = -1, gaps = false } = {}) {
+    const cols = specs.flatMap((s, i) => i === id ? [] : expand(table, i, s, gaps).out); if (!cols.length) throw Error('Nothing to import: every column is skipped or constant.');
+    return plain('', table.body.map((r, g) => id >= 0 ? r[id] : String(g + 1)), cols.map(c => c[0]), table.body.map((_, g) => { let t = ''; for (const c of cols) t += c[1][g] ? '1' : '0'; return t; }));
   }
 
-  return { words, mk, has, add, del, full, and, or, minus, sub, eq, count, list, of, key, context, fromBits, intent, extent, closure, mask, enumerate, countConcepts, lattice, icebergFor, close, nextClosure, stemBase, luxenburger, arrows, groups, reducible, exploreStep, edgesOf, crossings, collisions, layout, uniq, read, readCXT, writeCXT, readCEX, writeCEX, readCSV, writeCSV, readOAL, writeOAL, readJSON, writeJSON, profile, scale, esc };
+  return { words, mk, has, add, del, full, and, or, minus, sub, eq, count, list, of, key, context, fromBits, intent, extent, closure, mask, enumerate, countConcepts, lattice, icebergFor, close, nextClosure, stemBase, luxenburger, arrows, groups, reducible, exploreStep, edgesOf, crossings, collisions, layout, uniq, read, readCXT, writeCXT, readCEX, writeCEX, readCSV, writeCSV, readOAL, writeOAL, readJSON, writeJSON, binEdges, kmeans1d, profile, nameColumn, cutsOf, expand, scale, esc };
 })();
 if (typeof module !== 'undefined') module.exports = FCA;

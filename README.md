@@ -26,6 +26,20 @@ A workbench for formal concept analysis that runs in the browser: a rebuild of S
 
 `oracle.json` comes from `test/gen_oracle.py`: lattices from PyPI `concepts`, and stem bases, stability and arrow relations by brute force on contexts small enough to enumerate. `CONEXP_NG=/path/to/conexp-ng npm test` also reads that project's example files, which are GPL and so not copied here.
 
+`bins_oracle.json` comes from `test/gen_bins.py` (scikit-learn 1.9.1, `KBinsDiscretizer`).
+
+## Importing data
+
+Any delimited table whose cells are not just 0/1 opens the import step. Categories become one attribute per value, lists one per item, and numbers are binned:
+
+| Method | Cuts | Against `KBinsDiscretizer` |
+| --- | --- | --- |
+| Equal width | min to max in k equal steps | same edges |
+| Quantiles | averaged inverted CDF | same bins. Edges can differ on exact splits, where float error makes sklearn return a data point instead of the midpoint |
+| k-means | midpoints between centres | exact optimum by dynamic programming. sklearn runs one Lloyd pass from evenly spaced centres and may stop at a worse solution, so the bins can differ |
+
+Bins are `[a, b)`, the last one closed. A shown cut is rounded only when that moves no row to another bin. Empty bins make no attribute.
+
 ## Deploy
 
 `.github/workflows/pages.yml` tests, builds and deploys every push to `main`. Once per repository: **Settings → Pages → Source → GitHub Actions**.
